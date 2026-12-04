@@ -67,7 +67,7 @@ notify = [
     "desktop-notifier",
 ]
 mcp = [
-    "click2mcp>=0.1.0",
+    "click2mcp>=0.2.0",
 ]
 browser = [
     "browser-cookie3",
