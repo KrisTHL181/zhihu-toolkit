@@ -29,7 +29,14 @@ from zhihu_cli.content.handlers.following import (
     fetch_following_topics,
 )
 from zhihu_cli.content.handlers.hot import fetch_hot_list
-from zhihu_cli.content.handlers.images import collect_markdown_images
+from zhihu_cli.content.handlers.images import (
+    JPEG_QUALITY,
+    MAX_IMAGE_SIDE,
+    collect_markdown_images,
+    fetch_image,
+    is_zhihu_image_url,
+    transcode_for_llm,
+)
 from zhihu_cli.content.handlers.pin import scrape_pin
 from zhihu_cli.content.handlers.question import (
     extract_answer_id,
@@ -430,6 +437,38 @@ def register_browse(main_group):
         )
 
         print_markdown(markdown, header=header, reading_mode=reading_mode)
+
+    @browse.command("image")
+    @click.argument("url")
+    @click.option(
+        "--max-side",
+        type=click.IntRange(64, 4096),
+        default=MAX_IMAGE_SIDE,
+        show_default=True,
+        help="Longest side of the returned image, in pixels",
+    )
+    def browse_image(url: str, max_side: int) -> None:
+        """Fetch one Zhihu-hosted image and return it as JSON base64.
+
+        Output is always JSON, so this command is mainly useful to JSON and
+        MCP consumers (``zhihu_run`` / ``browse_image``) that know which image
+        URL from a page's ``content_md`` they want to look at, without paying
+        for every image on the page.
+        """
+        set_json_mode(True)
+
+        if not is_zhihu_image_url(url):
+            raise click.BadParameter(f"{url}: only Zhihu-hosted images are allowed")
+
+        image = fetch_image(url)
+        if image is None:
+            raise click.ClickException(f"Could not download image: {url}")
+
+        converted = transcode_for_llm(image, max_side=max_side, quality=JPEG_QUALITY)
+        if converted is None:
+            raise click.ClickException(f"Not a decodable image: {url}")
+
+        print_json({"url": url, "images": [converted.to_payload()]})
 
     @browse.command("log")
     @click.argument("url")

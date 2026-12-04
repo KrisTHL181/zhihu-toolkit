@@ -51,7 +51,9 @@ The `browse` content commands (`question`, `answer`, `article`, `pin`, `zvideo`)
 also accept `images: true`. Their content pictures then arrive as image content
 blocks beside the text result, not inside the JSON — useful for screenshots and
 diagrams, but each image costs context tokens, so request them only when the
-picture is part of what the user asked about.
+picture is part of what the user asked about. To look at one specific image URL
+from `content_md` without paying for the whole page's images, call `browse_image`
+(or `zhihu_run('browse image <url>')`).
 
 Two escape hatches remain:
 - `zhihu_help(path)` prints the CLI's own `--help` for any command path, for
@@ -112,12 +114,16 @@ def _image_hook(tokens: list[str], output: Any) -> Any:
     :class:`click2mcp.EnrichedResult` carrying the blocks.  ``images_skipped``
     stays in the value so the model can see that some pictures were dropped.
 
+    The single-image ``browse image <url>`` command is handled the same way:
+    it always emits a JSON ``images`` array, so both ``zhihu_run`` and the typed
+    ``browse_image`` tool produce real image blocks.
+
     :param tokens: The command line that produced *output*.
     :param output: The command's shaped output.
-    :returns: *output* unchanged unless it is a dict from a ``--images`` run,
-        otherwise the enriched or cleaned value.
+    :returns: *output* unchanged unless it is a dict from an image-producing
+        run, otherwise the enriched or cleaned value.
     """
-    if not isinstance(output, dict) or "--images" not in tokens:
+    if not isinstance(output, dict) or not ("--images" in tokens or tokens[:2] == ["browse", "image"]):
         return output
     images = output.get("images")
     if not images:

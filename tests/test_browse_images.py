@@ -22,7 +22,11 @@ _PNG_BYTES = base64.b64decode(
 )
 
 
-def _image_bytes(size: tuple[int, int], mode: str = "RGB", color: object = (255, 0, 0)) -> bytes:
+def _image_bytes(
+    size: tuple[int, int],
+    mode: str = "RGB",
+    color: float | tuple[float, ...] | str | None = (255, 0, 0),
+) -> bytes:
     """Encode a generated Pillow image as PNG bytes.
 
     :param size: Image dimensions.
@@ -252,6 +256,87 @@ def test_browse_answer_json_without_images_is_unchanged(
     assert payload["metadata"] == {"title": "T", "author": "A"}
 
 
+# ── browse image ───────────────────────────────────────────────────────────
+
+IMAGE_URL = "https://pic1.zhimg.com/p.png"
+
+
+def test_browse_image_emits_json_payload(monkeypatch: pytest.MonkeyPatch, browse_cli: click.Group) -> None:
+    """The single-image command prints one images entry and forwards --max-side."""
+    seen: dict[str, object] = {}
+
+    def fake_fetch(url: str, **_kwargs: object) -> images.ImageAttachment:
+        seen["fetch_url"] = url
+        return images.ImageAttachment(url=url, data=_PNG_BYTES, mime="image/png")
+
+    def fake_transcode(image: images.ImageAttachment, **kwargs: object) -> images.ImageAttachment:
+        seen["max_side"] = kwargs.get("max_side")
+        return images.ImageAttachment(url=image.url, data=_PNG_BYTES, mime="image/png", alt="pic")
+
+    monkeypatch.setattr(browse_module, "fetch_image", fake_fetch)
+    monkeypatch.setattr(browse_module, "transcode_for_llm", fake_transcode)
+
+    result = CliRunner().invoke(browse_cli, ["browse", "image", IMAGE_URL, "--max-side", "200"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload == {
+        "url": IMAGE_URL,
+        "images": [
+            {
+                "mime_type": "image/png",
+                "data": base64.b64encode(_PNG_BYTES).decode("ascii"),
+                "alt": "pic",
+                "url": IMAGE_URL,
+            }
+        ],
+    }
+    assert seen == {"fetch_url": IMAGE_URL, "max_side": 200}
+
+
+def test_browse_image_rejects_non_zhihu_url(monkeypatch: pytest.MonkeyPatch, browse_cli: click.Group) -> None:
+    """A foreign host is refused before any download is attempted."""
+    calls: list[str] = []
+
+    def fail_fetch(url: str, **_kwargs: object) -> object:
+        calls.append(url)
+        raise AssertionError("fetch_image must not run for a non-Zhihu URL")
+
+    monkeypatch.setattr(browse_module, "fetch_image", fail_fetch)
+
+    result = CliRunner().invoke(browse_cli, ["browse", "image", "https://evil.example/p.png"])
+
+    assert result.exit_code != 0
+    assert "https://evil.example/p.png" in result.output
+    assert "only Zhihu-hosted images" in result.output
+    assert calls == []
+
+
+def test_browse_image_reports_failed_download(monkeypatch: pytest.MonkeyPatch, browse_cli: click.Group) -> None:
+    """A download that yields nothing exits non-zero with a clear message."""
+    monkeypatch.setattr(browse_module, "fetch_image", lambda url, **_kwargs: None)
+
+    result = CliRunner().invoke(browse_cli, ["browse", "image", IMAGE_URL])
+
+    assert result.exit_code != 0
+    assert f"Could not download image: {IMAGE_URL}" in result.output
+
+
+def test_browse_image_reports_undecodable_image(monkeypatch: pytest.MonkeyPatch, browse_cli: click.Group) -> None:
+    """Bytes that transcode to None exit non-zero with a clear message."""
+    monkeypatch.setattr(
+        browse_module,
+        "fetch_image",
+        lambda url, **_kwargs: images.ImageAttachment(url=url, data=_PNG_BYTES, mime="image/png"),
+    )
+    monkeypatch.setattr(browse_module, "transcode_for_llm", lambda image, **_kwargs: None)
+
+    result = CliRunner().invoke(browse_cli, ["browse", "image", IMAGE_URL])
+
+    assert result.exit_code != 0
+    assert f"Not a decodable image: {IMAGE_URL}" in result.output
+
+
 # ── MCP result hook ────────────────────────────────────────────────────────
 
 
@@ -281,6 +366,38 @@ def test_image_hook_enriches_result() -> None:
 
     assert isinstance(result, EnrichedResult)
     assert result.value == {"metadata": {"title": "T"}, "images_skipped": 2}
+    assert len(result.content) == 1
+    block = result.content[0]
+    assert isinstance(block, ImageContent)
+    assert block.type == "image"
+    assert block.data == data
+    assert block.mime_type == "image/png"
+
+
+def test_image_hook_enriches_browse_image_result() -> None:
+    """``browse image`` output becomes image blocks, mirroring the --images path."""
+    pytest.importorskip("click2mcp")
+    from click2mcp import EnrichedResult
+    from mcp.types import ImageContent
+
+    from zhihu_cli.mcp import server
+
+    data = base64.b64encode(_PNG_BYTES).decode("ascii")
+    payload = {
+        "images": [
+            {
+                "mime_type": "image/png",
+                "data": data,
+                "alt": "",
+                "url": IMAGE_URL,
+            }
+        ]
+    }
+
+    result = server._image_hook(["browse", "image", IMAGE_URL], payload)
+
+    assert isinstance(result, EnrichedResult)
+    assert result.value == {}
     assert len(result.content) == 1
     block = result.content[0]
     assert isinstance(block, ImageContent)

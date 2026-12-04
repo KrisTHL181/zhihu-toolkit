@@ -110,8 +110,8 @@ class ImageAttachment:
         }
 
 
-def _is_zhihu_host(url: str) -> bool:
-    """Return whether *url* points at a Zhihu-controlled host.
+def is_zhihu_image_url(url: str) -> bool:
+    """Return whether *url* points at a Zhihu-controlled image host.
 
     Only ``*.zhihu.com`` and ``*.zhimg.com`` (and the bare domains) are
     allowed: the download goes through the authenticated session, so an
@@ -156,7 +156,7 @@ def extract_markdown_image_urls(markdown: str) -> list[tuple[str, str]]:
     seen: set[str] = set()
     for _, url, alt in refs:
         url = url.strip()
-        if not url or url in seen or not _is_zhihu_host(url):
+        if not url or url in seen or not is_zhihu_image_url(url):
             continue
         seen.add(url)
         pairs.append((url, alt))
@@ -198,7 +198,7 @@ def fetch_image(
     :param timeout: Request timeout in seconds.
     :returns: The downloaded image, or None when it could not be kept.
     """
-    if not _is_zhihu_host(url):
+    if not is_zhihu_image_url(url):
         return None
     try:
         response = session.get(url, timeout=timeout)
@@ -228,7 +228,7 @@ def fetch_images(
     :param max_bytes: Skip any image larger than this many bytes.
     :returns: Downloaded images ready to attach to a message.
     """
-    candidates = [url for url in urls if _is_zhihu_host(url)][:max_images]
+    candidates = [url for url in urls if is_zhihu_image_url(url)][:max_images]
     images: list[ImageAttachment] = []
     for url in candidates:
         image = fetch_image(url, max_bytes=max_bytes)
