@@ -29,6 +29,7 @@ from zhihu_cli.content.handlers.following import (
     fetch_following_topics,
 )
 from zhihu_cli.content.handlers.hot import fetch_hot_list
+from zhihu_cli.content.handlers.images import collect_markdown_images
 from zhihu_cli.content.handlers.pin import scrape_pin
 from zhihu_cli.content.handlers.question import (
     extract_answer_id,
@@ -94,6 +95,24 @@ def _collapse_tag(ans: dict) -> str:
     return " · ".join(parts)
 
 
+def _attach_images(payload: dict, markdowns: list[str], enabled: bool, max_images: int) -> dict:
+    """Attach downloaded content images to a JSON payload.
+
+    :param payload: The command's JSON payload, mutated in place.
+    :param markdowns: Markdown bodies whose image references are candidates.
+    :param enabled: Whether ``--images`` was given.
+    :param max_images: Maximum number of images to attach.
+    :returns: *payload*, with an ``images`` list when enabled.
+    """
+    if not enabled:
+        return payload
+    images, skipped = collect_markdown_images("\n\n".join(markdowns), max_images=max_images)
+    payload["images"] = [image.to_payload() for image in images]
+    if skipped:
+        payload["images_skipped"] = skipped
+    return payload
+
+
 def register_browse(main_group):
     """Register the browse command group and all its sub-commands."""
 
@@ -110,6 +129,18 @@ def register_browse(main_group):
     @click.option("--collapsed", is_flag=True, default=False, help="Only show collapsed (折叠) answers")
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
     @click.option(
+        "--images/--no-images",
+        default=False,
+        help="Return content images as image content blocks (implies --json)",
+    )
+    @click.option(
+        "--max-images",
+        type=int,
+        default=4,
+        show_default=True,
+        help="Maximum images to attach with --images",
+    )
+    @click.option(
         "--sort",
         "sort_by",
         type=click.Choice(["default", "time", "upvotes", "favorites", "comments"]),
@@ -122,6 +153,8 @@ def register_browse(main_group):
         max_items: int | None,
         collapsed: bool,
         output_json: bool,
+        images: bool,
+        max_images: int,
         sort_by: str,
     ) -> None:
         """Browse a Zhihu question and all its answers.
@@ -134,7 +167,7 @@ def register_browse(main_group):
         in that answer page is shown instead.  The full answer list is
         unavailable in that case; only the linked answer is displayed.
         """
-        set_json_mode(output_json)
+        set_json_mode(output_json or images)
 
         fallback_answer = None
         try:
@@ -162,14 +195,16 @@ def register_browse(main_group):
             _SORT_MAP = {"time": "created_time", "upvotes": "vote", "favorites": "favorite", "comments": "comment"}
             answers = _sort_items(list(answers), _SORT_MAP[sort_by])
 
-        if output_json:
-            payload = {"question": q_meta, "detail_md": q_detail_md, "answers": list(answers)}
+        if output_json or images:
+            answer_list = list(answers)
+            payload = {"question": q_meta, "detail_md": q_detail_md, "answers": answer_list}
             if fallback_answer is not None:
                 payload["partial"] = True
                 payload["note"] = (
                     "Question API returned 404; the full answer list is unavailable. "
                     "Showing the question snapshot from the linked answer page."
                 )
+            _attach_images(payload, [q_detail_md, *(answer["content"] for answer in answer_list)], images, max_images)
             print_json(payload)
             return
 
@@ -232,15 +267,28 @@ def register_browse(main_group):
     @click.argument("url")
     @click.option("--reading-mode/--no-reading-mode", default=True, help="Use Rich pager for reading")
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
-    def browse_answer(url: str, reading_mode: bool, output_json: bool) -> None:
+    @click.option(
+        "--images/--no-images",
+        default=False,
+        help="Return content images as image content blocks (implies --json)",
+    )
+    @click.option(
+        "--max-images",
+        type=int,
+        default=4,
+        show_default=True,
+        help="Maximum images to attach with --images",
+    )
+    def browse_answer(url: str, reading_mode: bool, output_json: bool, images: bool, max_images: int) -> None:
         """View a single Zhihu answer in the terminal.
 
         URL may be a full answer URL or a bare numeric answer ID.
         """
         metadata, markdown = scrape_answer_page(url)
 
-        if output_json:
-            print_json({"metadata": metadata, "content_md": markdown})
+        if output_json or images:
+            payload = _attach_images({"metadata": metadata, "content_md": markdown}, [markdown], images, max_images)
+            print_json(payload)
             return
 
         title = metadata.get("title", "untitled")
@@ -262,12 +310,25 @@ def register_browse(main_group):
     @click.argument("url")
     @click.option("--reading-mode/--no-reading-mode", default=True, help="Use Rich pager for reading")
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
-    def browse_article(url: str, reading_mode: bool, output_json: bool) -> None:
+    @click.option(
+        "--images/--no-images",
+        default=False,
+        help="Return content images as image content blocks (implies --json)",
+    )
+    @click.option(
+        "--max-images",
+        type=int,
+        default=4,
+        show_default=True,
+        help="Maximum images to attach with --images",
+    )
+    def browse_article(url: str, reading_mode: bool, output_json: bool, images: bool, max_images: int) -> None:
         """Read a Zhihu article in the terminal."""
         metadata, markdown = scrape_article(url)
 
-        if output_json:
-            print_json({"metadata": metadata, "content_md": markdown})
+        if output_json or images:
+            payload = _attach_images({"metadata": metadata, "content_md": markdown}, [markdown], images, max_images)
+            print_json(payload)
             return
 
         title = metadata.get("title", "untitled")
@@ -289,15 +350,28 @@ def register_browse(main_group):
     @click.argument("url")
     @click.option("--reading-mode/--no-reading-mode", default=True, help="Use Rich pager for reading")
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
-    def browse_pin(url: str, reading_mode: bool, output_json: bool) -> None:
+    @click.option(
+        "--images/--no-images",
+        default=False,
+        help="Return content images as image content blocks (implies --json)",
+    )
+    @click.option(
+        "--max-images",
+        type=int,
+        default=4,
+        show_default=True,
+        help="Maximum images to attach with --images",
+    )
+    def browse_pin(url: str, reading_mode: bool, output_json: bool, images: bool, max_images: int) -> None:
         """View a single Zhihu pin (想法) in the terminal.
 
         URL may be a full pin URL or a bare pin ID.
         """
         metadata, markdown = scrape_pin(url)
 
-        if output_json:
-            print_json({"metadata": metadata, "content_md": markdown})
+        if output_json or images:
+            payload = _attach_images({"metadata": metadata, "content_md": markdown}, [markdown], images, max_images)
+            print_json(payload)
             return
 
         title = metadata.get("title", "untitled")
@@ -317,15 +391,28 @@ def register_browse(main_group):
     @click.argument("url")
     @click.option("--reading-mode/--no-reading-mode", default=True, help="Use Rich pager for reading")
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
-    def browse_zvideo(url: str, reading_mode: bool, output_json: bool) -> None:
+    @click.option(
+        "--images/--no-images",
+        default=False,
+        help="Return content images as image content blocks (implies --json)",
+    )
+    @click.option(
+        "--max-images",
+        type=int,
+        default=4,
+        show_default=True,
+        help="Maximum images to attach with --images",
+    )
+    def browse_zvideo(url: str, reading_mode: bool, output_json: bool, images: bool, max_images: int) -> None:
         """View a single Zhihu zvideo in the terminal.
 
         URL may be a full zvideo URL or a bare numeric zvideo ID.
         """
         metadata, markdown = scrape_zvideo(url)
 
-        if output_json:
-            print_json({"metadata": metadata, "content_md": markdown})
+        if output_json or images:
+            payload = _attach_images({"metadata": metadata, "content_md": markdown}, [markdown], images, max_images)
+            print_json(payload)
             return
 
         title = metadata.get("title", "untitled")

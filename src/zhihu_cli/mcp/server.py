@@ -31,6 +31,7 @@ the typed tools do not cover, and each costs a single tool's worth of schema.
 from __future__ import annotations
 
 import sys
+from typing import Any
 
 # ── instructions and escape-hatch descriptions ─────────────────────────────
 
@@ -45,6 +46,12 @@ Prefer the typed tools. Each one names its own arguments, types, and allowed
 values, and its description ends with the exact command line it maps to. Most read
 commands take a `json` argument — set it to `true` for parseable output instead of
 styled text.
+
+The `browse` content commands (`question`, `answer`, `article`, `pin`, `zvideo`)
+also accept `images: true`. Their content pictures then arrive as image content
+blocks beside the text result, not inside the JSON — useful for screenshots and
+diagrams, but each image costs context tokens, so request them only when the
+picture is part of what the user asked about.
 
 Two escape hatches remain:
 - `zhihu_help(path)` prints the CLI's own `--help` for any command path, for
@@ -92,18 +99,59 @@ are still usable; their output is returned as-is.
     any other exception is reported as a bare ``UnexpectedToolError``.
 """
 
+# ── image result hook ───────────────────────────────────────────────────────
+
+
+def _image_hook(tokens: list[str], output: Any) -> Any:
+    """Turn a browse command's ``images`` array into MCP image content blocks.
+
+    The CLI emits base64 image payloads inside its JSON so that a plain
+    ``--json`` consumer can still use them; an MCP client, however, wants real
+    image content blocks, and the base64 payload must not also sit in the text
+    result.  The hook therefore strips ``images`` from the value and returns an
+    :class:`click2mcp.EnrichedResult` carrying the blocks.  ``images_skipped``
+    stays in the value so the model can see that some pictures were dropped.
+
+    :param tokens: The command line that produced *output*.
+    :param output: The command's shaped output.
+    :returns: *output* unchanged unless it is a dict from a ``--images`` run,
+        otherwise the enriched or cleaned value.
+    """
+    if not isinstance(output, dict) or "--images" not in tokens:
+        return output
+    images = output.get("images")
+    if not images:
+        return output
+    cleaned = {key: value for key, value in output.items() if key != "images"}
+    if EnrichedResult is None:
+        return cleaned
+    blocks = tuple(
+        ImageContent(type="image", data=item["data"], mime_type=item["mime_type"])
+        for item in images
+        if isinstance(item, dict) and item.get("data") and item.get("mime_type")
+    )
+    return EnrichedResult(value=cleaned, content=blocks)
+
+
 # ── server ─────────────────────────────────────────────────────────────────
 
 try:
     from click2mcp import ClickMCP
+    from mcp.types import ImageContent
 
     from zhihu_cli.mcp.generate import EXCLUDED_PATHS, _load_cli
 except ImportError as _exc:  # only reachable without the optional ``[mcp]`` extra
     _MCP_IMPORT_ERROR: ImportError | None = _exc
     _bridge = None
     mcp = None
+    EnrichedResult = None
+    ImageContent = None
 else:
     _MCP_IMPORT_ERROR = None
+    try:
+        from click2mcp import EnrichedResult
+    except ImportError:  # older click2mcp, before result_hook
+        EnrichedResult = None
 
     _bridge = ClickMCP(
         app="zhihu",
@@ -117,6 +165,7 @@ else:
         escape_hatches=True,
         help_description=_HELP_DESCRIPTION,
         run_description=_RUN_DESCRIPTION,
+        result_hook=_image_hook if EnrichedResult is not None else None,
     )
     mcp = _bridge.server
 

@@ -8,17 +8,15 @@ from zhihu_cli.content.handlers import fmt_time
 from zhihu_cli.content.handlers.agora import (
     VALID_VOTES,
     VOTE_LABELS,
-    CommentImage,
     comment_to_markdown,
     extract_comment_image_urls,
     fetch_agora_me,
     fetch_comment_detail,
-    fetch_comment_images,
     fetch_court_page,
     fetch_reviews,
-    transcode_for_llm,
     vote_discussion,
 )
+from zhihu_cli.content.handlers.images import ImageAttachment, fetch_images, transcode_for_llm
 from zhihu_cli.content.handlers.waterfall import PAGE_SIZE
 from zhihu_cli.content.utils.llm_config import build_client, require
 from zhihu_cli.content.utils.llm_config import options as llm_options
@@ -445,7 +443,7 @@ def _is_image_error(exc: Exception) -> bool:
     return status is None or status == 400
 
 
-def _build_user_content(prompt: str, images: list[CommentImage]) -> str | list[dict]:
+def _build_user_content(prompt: str, images: list[ImageAttachment]) -> str | list[dict]:
     """Render a vote prompt and its images as LLM ``user`` message content.
 
     :param prompt: Text prompt from :func:`_build_agora_vote_prompt`.
@@ -530,11 +528,11 @@ def _call_llm_for_vote(
         # Config is valid — signal success without an actual LLM call.
         return "affirmative", 0  # any non-None value works
 
-    images: list[CommentImage] = []
+    images: list[ImageAttachment] = []
     if allow_images and cfg.vision:
         image_urls = extract_comment_image_urls(discussion.get("comment", {}).get("content", ""))
         if image_urls:
-            images = fetch_comment_images(image_urls)
+            images = fetch_images(image_urls)
 
     prompt = _build_agora_vote_prompt(discussion, image_count=len(images))
     user_content = _build_user_content(prompt, images)
@@ -551,7 +549,7 @@ def _call_llm_for_vote(
             return None
         # The model refused the image payload — re-encode the bytes here and
         # try once more, dropping whatever Pillow cannot decode.
-        reencoded: list[CommentImage] = []
+        reencoded: list[ImageAttachment] = []
         for image in images:
             converted = transcode_for_llm(image, max_side=cfg.max_image_side)
             if converted is not None:

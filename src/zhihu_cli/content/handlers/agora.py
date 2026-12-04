@@ -13,13 +13,11 @@ Endpoints:
 
 from __future__ import annotations
 
-import base64
-import io
 from collections.abc import Iterable
-from dataclasses import dataclass
 from html import unescape
 from typing import Any
 
+from zhihu_cli.content.handlers.images import MAX_IMAGES
 from zhihu_cli.content.handlers.requests import fetch_page_html, get_page_state, session
 from zhihu_cli.content.handlers.waterfall import PAGE_SIZE, stream_handler
 from zhihu_cli.content.utils.html2markdown import (
@@ -28,7 +26,6 @@ from zhihu_cli.content.utils.html2markdown import (
     image_src,
     replace_with_text,
 )
-from zhihu_cli.content.utils.llm_config import DEFAULT_MAX_IMAGE_SIDE
 
 AGORA_BASE = "https://www.zhihu.com/api/v4/agora"
 COURT_PAGE = "https://www.zhihu.com/appview/court/discussion"
@@ -307,43 +304,9 @@ COMMENT_IMG_CLASS = "comment_img"
 #: Stands in for an embedded picture in the Markdown handed to an LLM.
 COMMENT_IMAGE_PLACEHOLDER = "[图片]"
 #: Upper bound on how many images a single comment contributes to an LLM call.
-MAX_COMMENT_IMAGES = 4
-#: Images larger than this are skipped rather than ballooning the prompt.
-MAX_IMAGE_BYTES = 8 * 1024 * 1024
-
-_IMAGE_MIME_BY_EXT: tuple[tuple[str, str], ...] = (
-    (".png", "image/png"),
-    (".gif", "image/gif"),
-    (".webp", "image/webp"),
-    (".bmp", "image/bmp"),
-    (".jpeg", "image/jpeg"),
-    (".jpg", "image/jpeg"),
-)
-
-
-@dataclass(frozen=True)
-class CommentImage:
-    """A comment picture held in memory as raw bytes.
-
-    :param url: The CDN URL the bytes were downloaded from.
-    :param data: The image bytes as received.
-    :param mime: Best-guess MIME type for *data*.
-    """
-
-    url: str
-    data: bytes
-    mime: str
-
-    def to_data_url(self) -> str:
-        """Render the image as a base64 ``data:`` URL.
-
-        :returns: A data URL suitable for a multimodal LLM message.
-        """
-        return f"data:{self.mime};base64,{base64.b64encode(self.data).decode('ascii')}"
-
+MAX_COMMENT_IMAGES = MAX_IMAGES
 
 _lxml_html_mod = None
-_pil_image_mod = None
 
 
 def _lxml_html():
@@ -358,21 +321,6 @@ def _lxml_html():
     if _lxml_html_mod is None:
         from lxml import html as _lxml_html_mod
     return _lxml_html_mod
-
-
-def _pil_image():
-    """Import and cache the ``PIL.Image`` module on first use.
-
-    ``Pillow`` is a heavy C-extension dependency used only when an image has
-    to be re-encoded, so it is pulled in lazily rather than at module import
-    time — this module is on the ``zhihu`` CLI startup path.
-
-    :returns: The ``PIL.Image`` module.
-    """
-    global _pil_image_mod
-    if _pil_image_mod is None:
-        from PIL import Image as _pil_image_mod
-    return _pil_image_mod
 
 
 def _comment_html_root(content_html: str):
@@ -495,105 +443,6 @@ def extract_comment_image_urls(content_html: str) -> list[str]:
         if url.startswith("http") and url not in urls:
             urls.append(url)
     return urls
-
-
-def _guess_image_mime(url: str, content_type: str) -> str:
-    """Pick an image MIME type, preferring the response header over the URL suffix."""
-    mime = (content_type or "").split(";")[0].strip().lower()
-    if mime.startswith("image/"):
-        return mime
-    path = url.split("?")[0].lower()
-    for ext, guess in _IMAGE_MIME_BY_EXT:
-        if path.endswith(ext):
-            return guess
-    return "image/jpeg"
-
-
-def fetch_comment_images(
-    urls: Iterable[str],
-    *,
-    max_images: int = MAX_COMMENT_IMAGES,
-    max_bytes: int = MAX_IMAGE_BYTES,
-) -> list[CommentImage]:
-    """Download comment images, keeping their bytes and guessed MIME type.
-
-    Images go through the shared authenticated :data:`session`, so the Zhihu
-    CDN sees the same cookies and headers as every other request. Downloads
-    that fail, come back empty, or exceed *max_bytes* are skipped.
-
-    :param urls: Image URLs, typically from :func:`extract_comment_image_urls`.
-    :param max_images: Maximum number of images to fetch.
-    :param max_bytes: Skip any image larger than this many bytes.
-    :returns: Downloaded images ready to attach to a message.
-    """
-    images: list[CommentImage] = []
-    for url in list(urls)[:max_images]:
-        try:
-            resp = session.get(url, timeout=30)
-            resp.raise_for_status()
-            body = resp.content
-        except Exception:
-            continue
-        if not body or len(body) > max_bytes:
-            continue
-        mime = _guess_image_mime(url, resp.headers.get("content-type", ""))
-        images.append(CommentImage(url=url, data=body, mime=mime))
-    return images
-
-
-def transcode_for_llm(
-    image: CommentImage,
-    *,
-    max_bytes: int = MAX_IMAGE_BYTES,
-    max_side: int = DEFAULT_MAX_IMAGE_SIDE,
-) -> CommentImage | None:
-    """Re-encode an image in memory so a multimodal LLM will accept it.
-
-    Two things trip the model up, and both are repaired here. The Zhihu CDN
-    sometimes answers with something that is not a decodable picture — an
-    anti-hotlink HTML page, say — while the URL suffix still claims
-    ``image/jpeg``; and comment pictures are often screenshots of a whole
-    thread, tall enough to blow past the model's per-side limit (see
-    :data:`zhihu_cli.content.utils.llm_config.DEFAULT_MAX_IMAGE_SIDE`). The
-    bytes are decoded with Pillow, re-encoded in a format the model accepts,
-    and scaled down if any side is still too long.
-
-    The work happens entirely in memory: no temporary file, no download
-    directory, no disk write.
-
-    Pictures carrying transparency become PNG; everything else (including
-    CMYK and palette images) becomes JPEG. An animated GIF contributes its
-    first frame only.
-
-    :param image: An image as downloaded by :func:`fetch_comment_images`.
-    :param max_bytes: Give up when the re-encoded result exceeds this size.
-    :param max_side: Scale down until the longest side fits this many pixels.
-    :returns: A new :class:`CommentImage` with the same URL and the re-encoded
-        bytes, or None when the input cannot be decoded or encoded, or when
-        Pillow itself is unavailable.
-    """
-    try:
-        pil_image = _pil_image()
-        with pil_image.open(io.BytesIO(image.data)) as opened:
-            has_alpha = opened.mode in ("RGBA", "LA") or (opened.mode == "P" and "transparency" in opened.info)
-            reencoded = opened.convert("RGBA" if has_alpha else "RGB")
-        mime, fmt, save_kwargs = ("image/png", "PNG", {}) if has_alpha else ("image/jpeg", "JPEG", {"quality": 90})
-        width, height = reencoded.size
-        longest = max(width, height)
-        if longest > max_side:
-            scale = max_side / longest
-            reencoded = reencoded.resize(
-                (max(1, round(width * scale)), max(1, round(height * scale))),
-                pil_image.LANCZOS,
-            )
-        buffer = io.BytesIO()
-        reencoded.save(buffer, format=fmt, **save_kwargs)
-        data = buffer.getvalue()
-    except Exception:
-        return None
-    if len(data) > max_bytes:
-        return None
-    return CommentImage(url=image.url, data=data, mime=mime)
 
 
 # ── voting ─────────────────────────────────────────────────────────────────

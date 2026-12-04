@@ -66,8 +66,6 @@ llm = [
 notify = [
     "desktop-notifier",
 ]
-# click2mcp brings the `mcp` SDK; publish click2mcp to PyPI before this extra
-# can install from there.
 mcp = [
     "click2mcp>=0.1.0",
 ]
