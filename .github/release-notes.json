@@ -1,0 +1,6 @@
+{
+  "name": "zhihu",
+  "kind": "command-line tool",
+  "description": "an English-language client for the Chinese Q&A site Zhihu that scrapes, publishes, and converts content to Markdown.",
+  "example": "`browse yanxuan` can now decode paid columns without the local glyph table"
+}

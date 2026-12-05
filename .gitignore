@@ -1,4 +1,6 @@
 *.json
+# 共享 release-notes workflow 会从 checkout 里读取它，必须入库
+!.github/release-notes.json
 
 !dsh-plugin/**/*.json
 # Packaged reference glyph table for Yanxuan decoding (regenerate with
@@ -20,7 +22,7 @@ content_metrics
 *egg-info
 dist
 build
-# 本地预览发行说明时由 .github/scripts/release_notes.py 写出
+# 本地预览发行说明时由共享 release-notes 脚本写出
 release_notes.md
 .claude
 CLAUDE.md
