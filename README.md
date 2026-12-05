@@ -26,6 +26,10 @@ browse · download · search · publish · analyze — all from the command line
 
 ---
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/KrisTHL181/zhihu-toolkit/main/docs/images/hot.png" alt="zhihu browse hot — the real-time hot list rendered in the terminal" width="880">
+</p>
+
 ## 🚀 Quick Start
 
 > **Requirement:** Python 3.10 or newer. Check your version with `python --version` before installing.
@@ -57,9 +61,17 @@ zhihu auth status         # check login status and active profile
 
 Browse Zhihu's feeds, hot lists, questions, articles, pins, and comments — all rendered in your terminal with a Rich-powered pager. Explore the real-time trending list with excerpts, scroll through your personalized recommend feed, or dive into a question and its full answer thread without clicking a single link. Zhihu Daily (知乎日报) has its own group: `zhihu daily latest`, `zhihu daily before <date>`, and `zhihu daily story <id> --save`.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/KrisTHL181/zhihu-toolkit/main/docs/images/read.png" alt="zhihu browse answer — an answer rendered as Markdown in the terminal" width="880">
+</p>
+
 ### 💾 Download for Offline
 
 Save any Zhihu content (articles, answers, questions, pins, videos, collections) as clean Markdown with YAML frontmatter. Download individual pieces or batch-process from a manifest. Everything lands in `~/.zhihu-cli/downloads/`, organized by type, ready for your note-taking system or offline reading. Re-running a download is incremental by default: items whose file already exists and whose listing timestamp has not advanced are skipped, with state kept in `.zhihu-download.json` in the output directory. Use `--force` to re-download everything, `--since YYYY-MM-DD` to bound the listing walk for `download user`, and `-j/--concurrency` (default 4) to fetch items in parallel.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/KrisTHL181/zhihu-toolkit/main/docs/images/download.png" alt="zhihu download user — incremental batch download progress" width="880">
+</p>
 
 ### 🔍 Search
 
@@ -72,6 +84,10 @@ Write answers and articles in Markdown, publish them to Zhihu with one command. 
 ### 💬 Interact
 
 Vote, thank, follow, block, and comment — full social interaction without the browser. Manage collections: create, populate, and organize them. Send and receive direct messages, and stream real-time notifications and chat via MQTT.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/KrisTHL181/zhihu-toolkit/main/docs/images/comment-tui.gif" alt="zhihu interact comment interactive — a keyboard-driven comment browser" width="880">
+</p>
 
 ### 🕸️ Scrape & Export
 

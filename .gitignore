@@ -10,6 +10,8 @@
 # MCP Registry 清单：必须入库，publish-mcp.yml 会按 tag 派生出的版本重写它
 !packages/zhihu-mcp/server.json
 *.png
+# README 截图需要入库
+!docs/images/*.png
 __pycache__
 # pytest live-suite sandbox (redirected ZHIHU_CLI_HOME)
 tests/.state/
