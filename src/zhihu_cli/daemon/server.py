@@ -252,6 +252,13 @@ class DaemonServer:
         # Challenge skips are per profile too, so a later lazy build applies
         # whatever the client last sent through SET_CONFIG.
         sess.disabled_challenges = set(self._disabled_challenges.get(profile, ()))
+        # URL hygiene is a client-side policy: DaemonProxySession already
+        # stripped share-tracking params (or deliberately did not, when the
+        # user turned it off) before sending the request.  The server must
+        # execute exactly the URL it received, never re-apply the policy —
+        # its session outlives the config change and would otherwise make
+        # ``strip-share-tracking set false`` ineffective.
+        sess.strip_share_tracking = False
 
         old = self._sessions.get(profile)
         self._sessions[profile] = sess

@@ -33,6 +33,7 @@ from zhihu_cli.content.handlers.captcha_gate import captcha_gate
 from zhihu_cli.content.handlers.challenges import ChallengeContext, run_challenges
 from zhihu_cli.content.handlers.cookie_utils import seed_cookie_jar
 from zhihu_cli.content.handlers.risk_control import ZhihuGateError
+from zhihu_cli.content.handlers.url_clean import strip_share_tracking
 from zhihu_cli.content.utils import rate_limit
 from zhihu_cli.content.utils.zse import ZSE93
 
@@ -139,6 +140,9 @@ class ZhihuSession(_requests.Session):
         super().__init__(*args, **kwargs)
         self._zse_cipher = None  # lazy init to avoid import-time side effects
         self.captcha_handler: str = "auto"  # "auto", "prompt", or "ignore"
+        # Drop share_code / utm_psn from outgoing URLs.  Read once at build
+        # time; ``requests.reload_session`` refreshes it.
+        self.strip_share_tracking: bool = cache_manager.get_strip_share_tracking()
         # Names of response-challenge handlers to skip, e.g. {"eo_bot"}.
         # Configure at setup time; the registry consults it on every response.
         self._disabled_challenges: set[str] = set()
@@ -249,6 +253,11 @@ class ZhihuSession(_requests.Session):
         :returns: The response, retried when a challenge was resolved.
         :raises ZhihuGateError: When the final response is a known API refusal.
         """
+        # Strip before signing: the ZSE signature must cover the URL that is
+        # actually sent, and every later retry (``_raw_request``) reuses it.
+        if self.strip_share_tracking:
+            url = strip_share_tracking(url)
+
         # Order matters: the captcha gate can park many threads, so waiting
         # there first keeps the rate limiter's slots from being consumed by
         # threads that are not actually about to send.  This is the single

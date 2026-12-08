@@ -393,6 +393,20 @@ class CacheManager:
         config["suppress_incomplete_warning"] = bool(enabled)
         self._atomic_write(self.config_file, json.dumps(config, indent=2))
 
+    def get_strip_share_tracking(self) -> bool:
+        """Return whether share-tracking parameters are stripped from Zhihu URLs.
+
+        Defaults to ``True``.  Only an explicit JSON ``false`` disables it, so a
+        missing, malformed or hand-edited value keeps the protective default.
+        """
+        return self.get_config().get("strip_share_tracking", True) is not False
+
+    def set_strip_share_tracking(self, enabled: bool) -> None:
+        """Persist whether share-tracking parameters are stripped from Zhihu URLs."""
+        config = self.get_config()
+        config["strip_share_tracking"] = bool(enabled)
+        self._atomic_write(self.config_file, json.dumps(config, indent=2))
+
 
 cache_manager = CacheManager()
 

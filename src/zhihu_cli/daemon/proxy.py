@@ -35,8 +35,10 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
+from zhihu_cli.content.handlers.cache_manager import cache_manager
 from zhihu_cli.content.handlers.captcha_gate import captcha_gate, resolve_captcha
 from zhihu_cli.content.handlers.risk_control import ZhihuGateError
+from zhihu_cli.content.handlers.url_clean import strip_share_tracking
 from zhihu_cli.content.utils import rate_limit
 from zhihu_cli.daemon import transport
 from zhihu_cli.daemon.protocol import (
@@ -324,6 +326,9 @@ class DaemonProxySession:
         self.profile = profile
         self._captcha_handler: str = "auto"
         self._disabled_challenges: set[str] = set()
+        # Drop share_code / utm_psn before the URL reaches the daemon (or any
+        # direct fallback).  ``requests.reload_session`` refreshes it.
+        self.strip_share_tracking: bool = cache_manager.get_strip_share_tracking()
         self.headers: dict[str, str] = {}
         self.cookies: _CookieProxy = _CookieProxy(self)
         self._sock: socket.socket | None = None
@@ -588,6 +593,11 @@ class DaemonProxySession:
         # ``skip_app_headers`` stays in kwargs — it lives in ``_WIRE_KWARGS``
         # so ``_serialize_kwargs`` forwards it and the daemon strips the
         # app-identity headers for this request.
+
+        # Clean before the stream branch so ``_stream_direct`` receives the
+        # same URL the daemon path would.
+        if self.strip_share_tracking:
+            url = strip_share_tracking(url)
 
         # ── streaming fallback ──
         # The daemon protocol cannot relay real-time chunks, so we bypass

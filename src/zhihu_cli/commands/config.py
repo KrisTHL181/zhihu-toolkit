@@ -249,6 +249,28 @@ null`` for mobile endpoints, bump this to a recent version
 string.""",
     ),
     _Item(
+        name="strip-share-tracking",
+        display="Share-link tracking stripping",
+        label="Strip share-link tracking",
+        getter=cache_manager.get_strip_share_tracking,
+        setter=cache_manager.set_strip_share_tracking,
+        default=True,
+        param_type=click.BOOL,
+        needs_reload=True,
+        fmt=lambda value: "on" if value else "off",
+        group_help="""Manage stripping of share-link tracking parameters from requests.
+
+Zhihu appends ``share_code`` and ``utm_psn`` to links copied from the app.
+They are pure attribution parameters — the same page is served with or
+without them — so the CLI removes them from every outgoing Zhihu request.
+Stripping is on by default.
+
+\033[2mExamples:\033[0m
+  zhihu config strip-share-tracking set false   # keep the raw link
+  zhihu config strip-share-tracking show
+  zhihu config strip-share-tracking clear       # back to on""",
+    ),
+    _Item(
         name="suppress-incomplete-warning",
         display="Incomplete-stream warning suppression",
         label="Suppress incomplete-stream warnings",

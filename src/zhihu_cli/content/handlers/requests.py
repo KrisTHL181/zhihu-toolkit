@@ -799,6 +799,9 @@ def reload_session() -> None:
             # the *old* profile — drop it so the next request rebuilds from
             # the headers loaded above.
             _session._reset_direct_session()
+            # Pick up a config change made after this long-lived proxy was
+            # built, without rebuilding it.
+            _session.strip_share_tracking = cache_manager.get_strip_share_tracking()
 
             _session._send_reload()
             _session._send_config("captcha_handler", _session.captcha_handler)
