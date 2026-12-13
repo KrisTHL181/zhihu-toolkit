@@ -102,6 +102,7 @@ def parse_question_metadata(item: dict[str, Any]) -> dict[str, Any]:
         "author": {
             "name": author.get("name", "anonymous"),
             "headline": author.get("headline", ""),
+            "url_token": author.get("url_token", ""),
         },
     }
 
@@ -209,6 +210,7 @@ def stream_answers(
                 content = converter.convert(content)
             answer: dict[str, Any] = {
                 "author": ans.get("author", {}).get("name", "anonymous"),
+                "author_token": (ans.get("author") or {}).get("url_token", ""),
                 "id": str(ans.get("id", ans.get("url", "/unknown").split("/")[-1])),
                 "vote": ans.get("voteup_count", 0),
                 "comment": ans.get("comment_count", 0),

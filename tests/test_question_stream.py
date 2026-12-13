@@ -93,6 +93,7 @@ def test_default_shape_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "question_id" not in result[0]
     assert set(result[0]) == {
         "author",
+        "author_token",
         "id",
         "vote",
         "comment",
