@@ -252,6 +252,13 @@ class CacheManager:
         self._atomic_write(self.active_profile_file, "default")
 
     @make_thread_safe
+    def replace_profile_headers(self, name: str, original: dict[str, str], updated: dict[str, str]) -> None:
+        """Update an existing profile without changing the active pointer."""
+        if name not in self.list_profiles() or self.load_headers(name) != original:
+            raise RuntimeError("Profile changed during refresh. Retry with the current credentials.")
+        self._atomic_write(self._resolve_profile_path(name), json.dumps(updated, indent=2))
+
+    @make_thread_safe
     def load_headers(self, profile_name: str | None = None) -> dict[str, str]:
         if profile_name:
             path = self._resolve_profile_path(profile_name)

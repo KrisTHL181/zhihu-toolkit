@@ -44,8 +44,12 @@ pip install zhihu-toolkit
 ```bash
 zhihu auth paste          # paste a cURL from browser DevTools
 zhihu auth login          # scan a QR code with the Zhihu App
+zhihu auth refresh        # renew the active login via HTTP
+zhihu auth refresh -p work  # renew only work, keeping the current profile selected
 zhihu auth import         # import the session from a local browser (needs: pip install 'zhihu-toolkit[browser]')
 ```
+
+`zhihu auth refresh [--profile NAME]` uses the HTTP API and requires a valid login. It saves a changed login cookie only after checking the account identity. For an expired login run `zhihu auth login -p NAME`.
 
 ### 2. Verify
 

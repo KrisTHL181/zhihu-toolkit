@@ -259,6 +259,25 @@ def register_auth(main_group) -> None:
         success(f"Saved credentials to profile '{active}'")
         reload_session()
 
+    @auth.command("refresh")
+    @click.option("--profile", "-p", "profile_name", default=None, help="Existing profile (default: active)")
+    def auth_refresh(profile_name: str | None) -> None:
+        """Renew a valid session without switching the active profile."""
+        from zhihu_cli.content.handlers.auth_refresh import refresh_headers
+
+        target = cache_manager.get_active_profile() if profile_name is None else profile_name
+        if not target or target.startswith("_") or target not in cache_manager.list_profiles():
+            raise click.ClickException("Select an existing login profile with --profile.")
+        try:
+            original = cache_manager.load_headers(target)
+            updated = refresh_headers(original)
+            cache_manager.replace_profile_headers(target, original, updated)
+        except (RuntimeError, OSError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from None
+        if target == cache_manager.get_active_profile():
+            reload_session()
+        success(f"Refreshed credentials for profile '{target}'.")
+
     @auth.command("import")
     @click.option(
         "--browser", "-b", "browser_name", default=None, help="Browser to read cookies from (default: auto-detect)"
