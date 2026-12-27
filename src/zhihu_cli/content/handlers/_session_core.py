@@ -138,6 +138,7 @@ class ZhihuSession(_requests.Session):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self._refresh_profile: str | None = None
         self._zse_cipher = None  # lazy init to avoid import-time side effects
         self.captcha_handler: str = "auto"  # "auto", "prompt", or "ignore"
         # Drop share_code / utm_psn from outgoing URLs.  Read once at build
@@ -253,6 +254,15 @@ class ZhihuSession(_requests.Session):
         :returns: The response, retried when a challenge was resolved.
         :raises ZhihuGateError: When the final response is a known API refusal.
         """
+        if self._refresh_profile:
+            from zhihu_cli.content.handlers.auto_refresh import check_refresh
+
+            cookie = check_refresh(self._refresh_profile, self.headers.get("Cookie", ""))
+            if cookie:
+                self.headers["Cookie"] = cookie
+                self.cookies.jar.clear()
+                seed_cookie_jar(self.cookies.jar, cookie)
+
         # Strip before signing: the ZSE signature must cover the URL that is
         # actually sent, and every later retry (``_raw_request``) reuses it.
         if self.strip_share_tracking:
@@ -390,6 +400,7 @@ def _build_direct_session(
         curl_cffi's default.
     :returns: A session carrying that profile's headers.
     """
+    profile_name = profile_name or cache_manager.get_active_profile()
     hdrs = cache_manager.load_headers(profile_name)
     ua = _resolve_user_agent(hdrs)
     kwargs: dict[str, Any] = {
@@ -401,6 +412,7 @@ def _build_direct_session(
     if timeout is not None:
         kwargs["timeout"] = timeout
     sess = ZhihuSession(**kwargs)
+    sess._refresh_profile = profile_name
     sess.headers.update(hdrs)
     if ua:
         sess.headers["User-Agent"] = ua

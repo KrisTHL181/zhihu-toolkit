@@ -590,6 +590,15 @@ class DaemonProxySession:
         :raises OSError: If an established socket fails mid-exchange.  Not
             replayed.
         """
+        from zhihu_cli.content.handlers.auto_refresh import check_refresh
+
+        cookie = check_refresh(self.profile, self.headers.get("Cookie", ""))
+        if cookie:
+            self.headers["Cookie"] = cookie
+            self._init_cookie_cache()
+            self._reset_direct_session()
+            self._send_reload()
+
         # ``skip_app_headers`` stays in kwargs — it lives in ``_WIRE_KWARGS``
         # so ``_serialize_kwargs`` forwards it and the daemon strips the
         # app-identity headers for this request.

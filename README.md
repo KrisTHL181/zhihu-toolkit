@@ -51,6 +51,18 @@ zhihu auth import         # import the session from a local browser (needs: pip 
 
 `zhihu auth refresh [--profile NAME]` uses the HTTP API and requires a valid login. It saves a changed login cookie only after checking the account identity. For an expired login run `zhihu auth login -p NAME`.
 
+Automatic renewal is off by default. The global policy applies separately to each profile.
+
+```bash
+zhihu config auto-refresh set 7       # every 7 days
+zhihu config auto-refresh set server  # follow Zhihu's refreshValidityPeriod (days)
+zhihu config auto-refresh set off     # disable
+zhihu config auto-refresh show
+zhihu config auto-refresh clear       # restore off
+```
+
+The first request after the interval triggers renewal. The clock starts when the profile file was last saved, including a manual refresh. No background process runs while idle. Server mode reads the public login page and caches the period for 24 hours. If lookup or renewal fails, the request proceeds with existing credentials and automatic retries wait one hour. Manual refresh remains available.
+
 ### 2. Verify
 
 ```bash

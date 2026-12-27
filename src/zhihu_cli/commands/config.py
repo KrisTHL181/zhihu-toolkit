@@ -133,7 +133,27 @@ def _set_qps(value: float) -> None:
     requests_module.push_rate_limit_to_daemon(value)
 
 
+def _auto_refresh_policy(value: str) -> str | int:
+    if value.lower() in ("server", "off"):
+        return value.lower()
+    if value.isascii() and value.isdecimal() and int(value) > 0:
+        return int(value)
+    raise click.BadParameter("Expected a positive number of days, 'server', or 'off'.")
+
+
 _CONFIG_ITEMS: list[_Item] = [
+    _Item(
+        name="auto-refresh",
+        display="Automatic login refresh",
+        label="Automatic login refresh",
+        getter=cache_manager.get_auto_refresh,
+        setter=cache_manager.set_auto_refresh,
+        default="off",
+        param_type=_auto_refresh_policy,
+        param_name="days_or_mode",
+        fmt=lambda v: "1 day" if v == 1 else f"{v} days" if isinstance(v, int) else v,
+        group_help="Refresh each profile before its next request when due. Set DAYS, server or off (default).",
+    ),
     _Item(
         name="user-agent",
         display="User-Agent",

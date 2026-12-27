@@ -280,6 +280,18 @@ class CacheManager:
             return json.loads(self.config_file.read_text())
         return {}
 
+    def get_auto_refresh(self) -> str | int:
+        """A positive number of days, 'server', or 'off' (default)."""
+        value = self.get_config().get("auto_refresh")
+        if type(value) is int and value > 0:
+            return value
+        return "server" if value == "server" else "off"
+
+    def set_auto_refresh(self, value: str | int) -> None:
+        config = self.get_config()
+        config["auto_refresh"] = value
+        self._atomic_write(self.config_file, json.dumps(config, indent=2))
+
     def get_start_date(self) -> str:
         config = self.get_config()
         return config.get("default_start_date", "2026-01-16")
