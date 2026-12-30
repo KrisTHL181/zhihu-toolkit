@@ -116,7 +116,8 @@ def _attach_images(payload: dict, markdowns: list[str], enabled: bool, max_image
     images, skipped = collect_markdown_images("\n\n".join(markdowns), max_images=max_images)
     payload["images"] = [image.to_payload() for image in images]
     if skipped:
-        payload["images_skipped"] = skipped
+        payload["images_skipped"] = len(skipped)
+        payload["images_skipped_details"] = skipped
     return payload
 
 
@@ -137,8 +138,9 @@ def register_browse(main_group):
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
     @click.option(
         "--images/--no-images",
-        default=False,
-        help="Return content images as image content blocks (implies --json)",
+        default=None,
+        envvar="ZHIHU_MCP_IMAGES",
+        help="Attach content images (default on in MCP, implies --json)",
     )
     @click.option(
         "--max-images",
@@ -276,8 +278,9 @@ def register_browse(main_group):
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
     @click.option(
         "--images/--no-images",
-        default=False,
-        help="Return content images as image content blocks (implies --json)",
+        default=None,
+        envvar="ZHIHU_MCP_IMAGES",
+        help="Attach content images (default on in MCP, implies --json)",
     )
     @click.option(
         "--max-images",
@@ -319,8 +322,9 @@ def register_browse(main_group):
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
     @click.option(
         "--images/--no-images",
-        default=False,
-        help="Return content images as image content blocks (implies --json)",
+        default=None,
+        envvar="ZHIHU_MCP_IMAGES",
+        help="Attach content images (default on in MCP, implies --json)",
     )
     @click.option(
         "--max-images",
@@ -359,8 +363,9 @@ def register_browse(main_group):
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
     @click.option(
         "--images/--no-images",
-        default=False,
-        help="Return content images as image content blocks (implies --json)",
+        default=None,
+        envvar="ZHIHU_MCP_IMAGES",
+        help="Attach content images (default on in MCP, implies --json)",
     )
     @click.option(
         "--max-images",
@@ -400,8 +405,9 @@ def register_browse(main_group):
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
     @click.option(
         "--images/--no-images",
-        default=False,
-        help="Return content images as image content blocks (implies --json)",
+        default=None,
+        envvar="ZHIHU_MCP_IMAGES",
+        help="Attach content images (default on in MCP, implies --json)",
     )
     @click.option(
         "--max-images",

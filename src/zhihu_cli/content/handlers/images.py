@@ -306,7 +306,7 @@ def collect_markdown_images(
     max_side: int = MAX_IMAGE_SIDE,
     min_side: int = MIN_IMAGE_SIDE,
     quality: int = JPEG_QUALITY,
-) -> tuple[list[ImageAttachment], int]:
+) -> tuple[list[ImageAttachment], list[dict[str, str]]]:
     """Download and transcode a Markdown document's images for a client.
 
     References are walked in order, fetched one at a time, and stopped after
@@ -319,18 +319,18 @@ def collect_markdown_images(
     :param max_side: Scale each image down to fit this longest side.
     :param min_side: Reject images smaller than this on their longest side.
     :param quality: JPEG quality for re-encoded photos.
-    :returns: ``(images, skipped)`` — the attachments and how many references
-        were dropped.
+    :returns: ``(images, skipped)`` — the attachments and skipped references
+        with URL, alt text and reason, in document order.
     """
     images: list[ImageAttachment] = []
-    skipped = 0
+    skipped: list[dict[str, str]] = []
     for url, alt in extract_markdown_image_urls(markdown):
         if len(images) >= max_images:
-            skipped += 1
+            skipped.append({"url": url, "alt": alt, "reason": "max_images"})
             continue
         image = fetch_image(url)
         if image is None:
-            skipped += 1
+            skipped.append({"url": url, "alt": alt, "reason": "download_failed"})
             continue
         if alt:
             image = ImageAttachment(url=image.url, data=image.data, mime=image.mime, alt=alt)
@@ -341,7 +341,7 @@ def collect_markdown_images(
             quality=quality,
         )
         if converted is None:
-            skipped += 1
+            skipped.append({"url": url, "alt": alt, "reason": "too_small_or_undecodable"})
             continue
         images.append(converted)
     return images, skipped

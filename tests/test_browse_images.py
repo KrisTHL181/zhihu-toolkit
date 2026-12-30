@@ -162,7 +162,10 @@ def test_collect_markdown_images_caps_and_counts_skipped(monkeypatch: pytest.Mon
         "https://pic1.zhimg.com/3.png",
     ]
     # The failed download and the reference past the cap.
-    assert skipped == 2
+    assert skipped == [
+        {"url": "https://pic1.zhimg.com/bad.png", "alt": "bad", "reason": "download_failed"},
+        {"url": "https://pic1.zhimg.com/4.png", "alt": "four", "reason": "max_images"},
+    ]
 
 
 # ── CLI integration ────────────────────────────────────────────────────────
@@ -196,7 +199,9 @@ def _patch_scrape(monkeypatch: pytest.MonkeyPatch, markdown: str) -> None:
     )
 
 
+@pytest.mark.parametrize("flags", [["--images"], []])
 def test_browse_answer_images_implies_json(
+    flags: list[str],
     monkeypatch: pytest.MonkeyPatch,
     browse_cli: click.Group,
 ) -> None:
@@ -204,7 +209,10 @@ def test_browse_answer_images_implies_json(
     _patch_scrape(monkeypatch, "![pic](https://pic1.zhimg.com/p.png)")
     seen: dict[str, object] = {}
 
-    def fake_collect(markdown: str, *, max_images: int) -> tuple[list[images.ImageAttachment], int]:
+    if not flags:
+        monkeypatch.setenv("ZHIHU_MCP_IMAGES", "1")
+
+    def fake_collect(markdown: str, *, max_images: int) -> tuple[list[images.ImageAttachment], list[dict[str, str]]]:
         seen["markdown"] = markdown
         seen["max_images"] = max_images
         return [
@@ -214,11 +222,11 @@ def test_browse_answer_images_implies_json(
                 mime="image/png",
                 alt="pic",
             )
-        ], 2
+        ], [{"url": IMAGE_URL, "alt": "diagram", "reason": "max_images"}]
 
     monkeypatch.setattr(browse_module, "collect_markdown_images", fake_collect)
 
-    result = CliRunner().invoke(browse_cli, ["browse", "answer", ANSWER_URL, "--images", "--max-images", "2"])
+    result = CliRunner().invoke(browse_cli, ["browse", "answer", ANSWER_URL, *flags, "--max-images", "2"])
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
@@ -230,7 +238,8 @@ def test_browse_answer_images_implies_json(
             "url": "https://pic1.zhimg.com/p.png",
         }
     ]
-    assert payload["images_skipped"] == 2
+    assert payload["images_skipped"] == 1
+    assert payload["images_skipped_details"] == [{"url": IMAGE_URL, "alt": "diagram", "reason": "max_images"}]
     assert payload["content_md"] == "![pic](https://pic1.zhimg.com/p.png)"
     assert seen == {"markdown": "![pic](https://pic1.zhimg.com/p.png)", "max_images": 2}
 
@@ -362,7 +371,7 @@ def test_image_hook_enriches_result() -> None:
         "images_skipped": 2,
     }
 
-    result = server._image_hook(["browse", "answer", "--images", "--", ANSWER_URL], payload)
+    result = server._image_hook(["browse", "answer", "--", ANSWER_URL], payload)
 
     assert isinstance(result, EnrichedResult)
     assert result.value == {"metadata": {"title": "T"}, "images_skipped": 2}
@@ -416,3 +425,37 @@ def test_image_hook_leaves_plain_payload_alone() -> None:
 
     assert server._image_hook(["browse", "answer", "--json"], payload) is payload
     assert server._image_hook(["browse", "answer", "--images"], payload) is payload
+
+
+def test_mcp_browse_default_and_opt_out(monkeypatch: pytest.MonkeyPatch, browse_cli: click.Group) -> None:
+    """Run generated MCP arguments through Click and inspect the actual content blocks."""
+    import subprocess
+
+    pytest.importorskip("click2mcp")
+    from click2mcp.generator import generate_tools
+
+    from zhihu_cli.mcp import server
+
+    _patch_scrape(monkeypatch, f"![pic]({IMAGE_URL})")
+    downloads = []
+
+    def collect(markdown, *, max_images):
+        downloads.append(max_images)
+        return [images.ImageAttachment(url=IMAGE_URL, data=_PNG_BYTES, mime="image/png")], []
+
+    monkeypatch.setattr(browse_module, "collect_markdown_images", collect)
+
+    def invoke(tokens):
+        run = CliRunner().invoke(browse_cli, tokens, env=server._bridge._env)
+        assert run.exit_code == 0, run.output
+        return subprocess.CompletedProcess(tokens, 0, run.output, "")
+
+    tools = generate_tools(cli=browse_cli, invoke=invoke, app="zhihu", result_hook=server._image_hook)
+    answer = next(tool.fn for tool in tools if tool.name.endswith("browse_answer"))
+    result = answer(url=ANSWER_URL)
+    assert [block.type for block in result.content] == ["text", "image"]
+    assert base64.b64decode(result.content[1].data) == _PNG_BYTES
+    assert "images" not in json.loads(result.content[0].text)
+    assert "images_skipped_details" not in json.loads(result.content[0].text)
+    assert "images" not in answer(url=ANSWER_URL, images=False, json=True)
+    assert downloads == [4]

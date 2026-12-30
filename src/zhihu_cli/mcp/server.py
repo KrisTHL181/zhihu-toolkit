@@ -48,11 +48,10 @@ commands take a `json` argument — set it to `true` for parseable output instea
 styled text.
 
 The `browse` content commands (`question`, `answer`, `article`, `pin`, `zvideo`)
-also accept `images: true`. Their content pictures then arrive as image content
-blocks beside the text result, not inside the JSON — useful for screenshots and
-diagrams, but each image costs context tokens, so request them only when the
-picture is part of what the user asked about. To look at one specific image URL
-from `content_md` without paying for the whole page's images, call `browse_image`
+return up to four images as MCP image blocks alongside JSON by default.
+Use images: false (or --no-images in zhihu_run) for text only.
+When images are skipped, `images_skipped_details` lists their URLs, alt text
+and reasons in document order. To inspect a specific URL, call `browse_image`
 (or `zhihu_run('browse image <url>')`).
 
 Two escape hatches remain:
@@ -123,7 +122,10 @@ def _image_hook(tokens: list[str], output: Any) -> Any:
     :returns: *output* unchanged unless it is a dict from an image-producing
         run, otherwise the enriched or cleaned value.
     """
-    if not isinstance(output, dict) or not ("--images" in tokens or tokens[:2] == ["browse", "image"]):
+    if not isinstance(output, dict) or not any(
+        group == "browse" and command in {"question", "answer", "article", "pin", "zvideo", "image"}
+        for group, command in zip(tokens, tokens[1:])
+    ):
         return output
     images = output.get("images")
     if not images:
@@ -164,6 +166,9 @@ else:
         cli=_load_cli,
         module="zhihu_cli.main",
         instructions=_INSTRUCTIONS,
+        # Only CLI children inherit this default. A dual Click flag with
+        # default=None lets click2mcp encode explicit false as --no-images.
+        env={"ZHIHU_MCP_IMAGES": "1"} if EnrichedResult is not None else {},
         exclude=EXCLUDED_PATHS,
         # zhihu's only non-eager root option is --qps; exposing it on all 191
         # tools would bloat every schema. zhihu_run can still pass it.
