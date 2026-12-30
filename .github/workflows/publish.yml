@@ -4,17 +4,33 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag to republish to PyPI only (e.g. v0.6.0)
+        required: true
+        type: string
 
-permissions:
-  contents: write      # the shared release workflow creates the GitHub Release
-  id-token: write      # PyPI trusted publishing (OIDC) and build attestations
+permissions: {}
 
 jobs:
   publish:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     steps:
+      - name: Validate recovery tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          persist-credentials: false
           fetch-depth: 0   # setuptools-scm needs the tags to derive the version
       - uses: actions/setup-python@v7
         with:
@@ -33,7 +49,12 @@ jobs:
           if-no-files-found: error
 
   release:
+    # Shared release notes derive the tag from github.ref, which is main on recovery.
+    if: github.event_name == 'push'
     needs: publish
+    permissions:
+      contents: write
+      pull-requests: read
     uses: KrisTHL181/release-notes/.github/workflows/release.yml@v1
     secrets:
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
