@@ -15,6 +15,7 @@ import unicodedata
 from collections import defaultdict
 
 from zhihu_cli.content.assets import load_assets
+from zhihu_cli.content.handlers.stats import CHANGE_KEYS, READING_KEYS, sum_changes
 from zhihu_cli.creator_tools._format import fmt_num
 from zhihu_cli.creator_tools._io import load_json
 from zhihu_cli.output import (
@@ -102,6 +103,8 @@ METRIC_LABELS: dict[str, str] = {
 }
 
 EXTRA_METRIC_KEYS = [
+    *READING_KEYS,
+    *CHANGE_KEYS,
     "play",
     "new_follow_uv",
     "follower_conversion_rate",
@@ -114,6 +117,12 @@ EXTRA_METRIC_KEYS = [
 ]
 
 EXTRA_METRIC_LABELS: dict[str, str] = {
+    "rec_click_rate": "Rec CTR (ratio)",
+    "avg_read_duration": "Avg read (s)",
+    "incr_upvote_num": "Upvotes added",
+    "desc_upvote_num": "Upvotes removed",
+    "incr_like_num": "Likes added",
+    "desc_like_num": "Likes removed",
     "play": "Play",
     "new_follow_uv": "New Follow UV",
     "follower_conversion_rate": "Follow Conv Rate",
@@ -178,6 +187,7 @@ def _is_integer_metric(key: str) -> bool:
     :param key: Metric key name.
     """
     return key not in (
+        *READING_KEYS,
         "positive_interact_rate",
         "finish_read_percent",
         "positive_interact_percent",
@@ -206,6 +216,13 @@ def _clip_title(title: str, max_width: int = 60) -> str:
 # ── daily-format stats ─────────────────────────────────────────────────────
 
 
+def _metric_stats(key: str, values: list[float]) -> dict:
+    stats = _compute_stats(values)
+    if key in READING_KEYS:
+        stats["sum"] = None
+    return stats
+
+
 def _compute_daily_stats(daily_records: list[dict], daily_source_files: set[str]) -> dict:
     """Compute comprehensive statistics from daily-format records.
 
@@ -214,7 +231,7 @@ def _compute_daily_stats(daily_records: list[dict], daily_source_files: set[str]
     :returns: Nested dict with all computed statistics.
     """
     # ── determine which metric keys are actually present ─────────────────
-    present_metrics = [k for k in ALL_METRIC_KEYS if k in daily_records[0]]
+    present_metrics = [k for k in ALL_METRIC_KEYS if any(r.get(k) is not None for r in daily_records)]
 
     # ── overview ────────────────────────────────────────────────────────
     dates = sorted({r["date"] for r in daily_records if r.get("date")})
@@ -228,24 +245,29 @@ def _compute_daily_stats(daily_records: list[dict], daily_source_files: set[str]
     # ── per-metric stats (across ALL individual daily records) ───────────
     per_metric: dict[str, dict] = {}
     for key in present_metrics:
-        values = [float(r.get(key, 0) or 0) for r in daily_records]
-        per_metric[key] = _compute_stats(values)
+        values = [float(r[key]) for r in daily_records if r.get(key) is not None]
+        per_metric[key] = _metric_stats(key, values)
 
     # ── daily aggregate stats (sum per day → stats on those daily totals)
+    additive = [k for k in present_metrics if k not in READING_KEYS]
     daily_agg: dict[str, list[float]] = defaultdict(list)
     date_values: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for r in daily_records:
         d = r["date"]
-        for key in present_metrics:
-            date_values[d][key] += float(r.get(key, 0) or 0)
+        for key in additive:
+            if r.get(key) is not None:
+                date_values[d][key] += float(r[key])
 
     for d in dates:
-        for key in present_metrics:
-            daily_agg[key].append(date_values[d][key])
+        for key in additive:
+            if key in date_values[d]:
+                daily_agg[key].append(date_values[d][key])
 
     daily_stats: dict[str, dict] = {}
-    for key in present_metrics:
+    for key in additive:
         vals = daily_agg[key]
+        if not vals:
+            continue
         nonzero = [v for v in vals if v > 0]
         daily_stats[key] = {
             **_compute_stats(vals),
@@ -257,8 +279,9 @@ def _compute_daily_stats(daily_records: list[dict], daily_source_files: set[str]
     for ctype, recs in type_records.items():
         type_metric_stats: dict[str, dict] = {}
         for key in present_metrics:
-            values = [float(r.get(key, 0) or 0) for r in recs]
-            type_metric_stats[key] = _compute_stats(values)
+            values = [float(r[key]) for r in recs if r.get(key) is not None]
+            if values:
+                type_metric_stats[key] = _metric_stats(key, values)
         type_stats[ctype] = {
             "record_count": len(recs),
             "metrics": type_metric_stats,
@@ -278,8 +301,12 @@ def _compute_daily_stats(daily_records: list[dict], daily_source_files: set[str]
         item_type = "?"
         for r in data:
             item_type = r.get("type", item_type)
-            for key in present_metrics:
-                item_sum[key] = item_sum.get(key, 0) + float(r.get(key, 0) or 0)
+            for key in additive:
+                if key not in CHANGE_KEYS:
+                    item_sum[key] = item_sum.get(key, 0) + float(r.get(key, 0) or 0)
+        for key in CHANGE_KEYS:
+            if (total := sum_changes(data, key)) is not None:
+                item_sum[key] = total
         item_sum["_type"] = item_type
         item_sum["_file"] = fp_stem
         item_sum["_records"] = len(data)
@@ -289,7 +316,7 @@ def _compute_daily_stats(daily_records: list[dict], daily_source_files: set[str]
     top_n = 10
     titles = _load_asset_titles()
     top_content: dict[str, list[dict]] = {}
-    for key in present_metrics:
+    for key in additive:
         sorted_items = sorted(file_sums, key=lambda x: x.get(key, 0), reverse=True)
         top_content[key] = [
             {
@@ -326,7 +353,7 @@ def _compute_aggr_stats(aggr_files: list[dict]) -> dict:
     :param aggr_files: List of parsed --aggr JSON dicts.
     :returns: Nested dict with all computed statistics.
     """
-    present_metrics = [k for k in ALL_METRIC_KEYS if k in aggr_files[0].get("totals", {})]
+    present_metrics = [k for k in ALL_METRIC_KEYS if any(af.get("totals", {}).get(k) is not None for af in aggr_files)]
 
     # ── per-metric stats from totals ─────────────────────────────────────
     metric_values: dict[str, list[float]] = defaultdict(list)
@@ -335,13 +362,17 @@ def _compute_aggr_stats(aggr_files: list[dict]) -> dict:
     yesterday_vals: dict[str, list[float]] = defaultdict(list)
     today_vals: dict[str, list[float]] = defaultdict(list)
     has_daily_detail = False
+    type_counts: dict[str, int] = defaultdict(int)
 
     for af in aggr_files:
         totals = af.get("totals", {})
-        ctype = totals.get("type") or _infer_type_from_name(af.get("name", ""))
+        ctype = totals.get("type") or af.get("type") or _infer_type_from_name(af.get("name", ""))
 
+        type_counts[ctype] += 1
         for key in present_metrics:
-            val = float(totals.get(key, 0) or 0)
+            if totals.get(key) is None:
+                continue
+            val = float(totals[key])
             metric_values[key].append(val)
             type_values[ctype][key].append(val)
 
@@ -350,15 +381,16 @@ def _compute_aggr_stats(aggr_files: list[dict]) -> dict:
             day = af.get(tag)
             if day and isinstance(day, dict):
                 has_daily_detail = True
-                for key in present_metrics:
-                    collector[key].append(float(day.get(key, 0) or 0))
+                for key in ALL_METRIC_KEYS:
+                    if day.get(key) is not None:
+                        collector[key].append(float(day[key]))
 
     # ── per-metric stats ─────────────────────────────────────────────────
     per_metric = {}
     for key in present_metrics:
         vals = metric_values[key]
         if vals:
-            per_metric[key] = _compute_stats(vals)
+            per_metric[key] = _metric_stats(key, vals)
 
     # ── per-type breakdown ───────────────────────────────────────────────
     type_stats = {}
@@ -367,9 +399,9 @@ def _compute_aggr_stats(aggr_files: list[dict]) -> dict:
         for key in present_metrics:
             vals = tm[key]
             if vals:
-                type_metric_stats[key] = _compute_stats(vals)
+                type_metric_stats[key] = _metric_stats(key, vals)
         type_stats[ctype] = {
-            "item_count": len(tm[present_metrics[0]]) if present_metrics else 0,
+            "item_count": type_counts[ctype],
             "metrics": type_metric_stats,
         }
 
@@ -378,18 +410,17 @@ def _compute_aggr_stats(aggr_files: list[dict]) -> dict:
     if has_daily_detail:
         for tag, collector in [("yesterday", yesterday_vals), ("today", today_vals)]:
             daily_comparison[tag] = {}
-            for key in present_metrics:
-                vals = collector[key]
+            for key, vals in collector.items():
                 if vals:
                     daily_comparison[tag][key] = {
-                        "sum": sum(vals),
+                        "sum": None if key in READING_KEYS else sum(vals),
                         "mean": statistics.mean(vals) if vals else 0,
                     }
 
     return {
         "format": "aggr",
         "file_count": len(aggr_files),
-        "content_types": {t: len(type_values[t][present_metrics[0]]) for t in type_values if present_metrics},
+        "content_types": dict(type_counts),
         "per_metric": per_metric,
         "per_type": type_stats,
         "daily_comparison": daily_comparison,
@@ -442,7 +473,7 @@ def _display_daily_stats(stats: dict, merged: bool = False) -> None:
             [
                 METRIC_LABELS[key],
                 fmt_num(s["count"]),
-                fmt_num(s["sum"], is_int),
+                "—" if s["sum"] is None else fmt_num(s["sum"], is_int),
                 fmt_num(s["mean"], is_int),
                 fmt_num(s["median"], is_int),
                 fmt_num(s["std"], is_int),
@@ -467,7 +498,7 @@ def _display_daily_stats(stats: dict, merged: bool = False) -> None:
                 [
                     EXTRA_METRIC_LABELS.get(key, key),
                     fmt_num(s["count"]),
-                    fmt_num(s["sum"], is_int),
+                    "—" if s["sum"] is None else fmt_num(s["sum"], is_int),
                     fmt_num(s["mean"], is_int),
                     fmt_num(s["median"], is_int),
                     fmt_num(s["std"], is_int),
@@ -605,7 +636,7 @@ def _display_aggr_stats(stats: dict, synthesized: bool = False, merged: bool = F
             [
                 METRIC_LABELS[key],
                 fmt_num(s["count"]),
-                fmt_num(s["sum"], is_int),
+                "—" if s["sum"] is None else fmt_num(s["sum"], is_int),
                 fmt_num(s["mean"], is_int),
                 fmt_num(s["median"], is_int),
                 fmt_num(s["std"], is_int),
@@ -630,7 +661,7 @@ def _display_aggr_stats(stats: dict, synthesized: bool = False, merged: bool = F
                 [
                     EXTRA_METRIC_LABELS.get(key, key),
                     fmt_num(s["count"]),
-                    fmt_num(s["sum"], is_int),
+                    "—" if s["sum"] is None else fmt_num(s["sum"], is_int),
                     fmt_num(s["mean"], is_int),
                     fmt_num(s["median"], is_int),
                     fmt_num(s["std"], is_int),
@@ -667,7 +698,7 @@ def _display_aggr_stats(stats: dict, synthesized: bool = False, merged: bool = F
         section("Yesterday / Today Comparison")
         yt_columns = ["Metric", "Yesterday Sum", "Yesterday Mean", "Today Sum", "Today Mean"]
         yt_rows: list[list[str]] = []
-        for key in METRIC_KEYS:
+        for key in (*METRIC_KEYS, *READING_KEYS, *CHANGE_KEYS):
             y = daily_comparison.get("yesterday", {}).get(key, {})
             t = daily_comparison.get("today", {}).get(key, {})
             if not y and not t:
@@ -675,11 +706,11 @@ def _display_aggr_stats(stats: dict, synthesized: bool = False, merged: bool = F
             is_int = _is_integer_metric(key)
             yt_rows.append(
                 [
-                    METRIC_LABELS[key],
-                    fmt_num(y.get("sum", 0), is_int),
-                    fmt_num(y.get("mean", 0), is_int),
-                    fmt_num(t.get("sum", 0), is_int),
-                    fmt_num(t.get("mean", 0), is_int),
+                    METRIC_LABELS.get(key) or EXTRA_METRIC_LABELS[key],
+                    fmt_num(y["sum"], is_int) if y.get("sum") is not None else "—",
+                    fmt_num(y["mean"], is_int) if y.get("mean") is not None else "—",
+                    fmt_num(t["sum"], is_int) if t.get("sum") is not None else "—",
+                    fmt_num(t["mean"], is_int) if t.get("mean") is not None else "—",
                 ]
             )
         if yt_rows:
@@ -725,6 +756,9 @@ def _synthesize_aggr_totals(daily_source_files: set[str]) -> tuple[dict | None, 
             for k in SYNTH_ADDITIVE_KEYS:
                 totals[k] += float(rec.get(k, 0) or 0)
         totals["positive_interact_rate"] = rate_num / pv_total if pv_total else 0.0
+        for key in CHANGE_KEYS:
+            if (total := sum_changes(raw, key)) is not None:
+                totals[key] = total
         synth_aggr.append(
             {
                 "name": _metrics_stem(fp_stem),
@@ -734,7 +768,7 @@ def _synthesize_aggr_totals(daily_source_files: set[str]) -> tuple[dict | None, 
         )
     if not synth_aggr:
         return None, []
-    omitted = [k for k in ALL_METRIC_KEYS if k not in SYNTH_ADDITIVE_KEYS and k != "positive_interact_rate"]
+    omitted = [k for k in ALL_METRIC_KEYS if not any(k in af["totals"] for af in synth_aggr)]
     return _compute_aggr_stats(synth_aggr), omitted
 
 

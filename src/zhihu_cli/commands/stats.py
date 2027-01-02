@@ -19,33 +19,33 @@ def register_stats(main_group):
     @click.argument("url")
     @click.option("--json", "output_json", is_flag=True, default=False, help="Output as JSON")
     @click.option(
-        "--with-share",
+        "--with-details",
         is_flag=True,
-        default=False,
-        help="Include share count via creator API (author only)",
+        help="Include lifetime shares, views, impressions, likes and period analytics (author only).",
     )
     @click.option(
-        "--with-pv",
-        is_flag=True,
-        default=False,
-        help="Include page views (阅读量) via creator API (author only)",
+        "--days",
+        type=click.IntRange(min=1),
+        help="Include details for the last N days (default 7, including today in Beijing).",
     )
-    @click.option(
-        "--with-show",
-        is_flag=True,
-        default=False,
-        help="Include impressions (展现量) via creator API (author only)",
-    )
-    def stats(url: str, output_json: bool, with_share: bool, with_pv: bool, with_show: bool) -> None:
-        """Show engagement summary (赞同/收藏/评论/喜欢) for a Zhihu post.
+    def stats(
+        url: str,
+        output_json: bool,
+        with_details: bool,
+        days: int | None,
+    ) -> None:
+        """Show engagement summary (赞同/收藏/评论/感谢/喜欢) for a Zhihu post.
 
         URL can be an article, answer, or pin (想法).
 
-        Use --with-share / --with-pv / --with-show to also fetch data from the
-        creator analytics API. This only works when you are the author of the content.
+        --days implies --with-details and only changes the period analytics.
         """
         try:
-            result = get_item_stats(url, with_share=with_share, with_pv=with_pv, with_show=with_show)
+            result = get_item_stats(
+                url,
+                with_details=with_details or days is not None,
+                days=days or 7,
+            )
         except ValueError as e:
             error(f"{e}")
             raise SystemExit(1)
@@ -57,25 +57,29 @@ def register_stats(main_group):
         echo(f"  {f_bold(result['title'])}")
         echo(f"  {f_url(result['url'])}")
         blank()
+        if "details" in result:
+            echo("  累计数据")
         echo(f"  {f_label('赞同 (voteup):')}  {f_num(result['voteup_count'])}")
         echo(f"  {f_label('收藏 (favorite):')} {f_num(result['favlists_count'])}")
         echo(f"  {f_label('评论 (comment):')}  {f_num(result['comment_count'])}")
-        echo(f"  {f_label('喜欢 (thanks):')}   {f_num(result['thanks_count'])}")
-        if with_pv:
-            pv = result.get("pv")
-            if pv is None:
-                echo(f"  {f_label('阅读 (pv):')}       {f_dim('(not author / unavailable)')}")
-            else:
-                echo(f"  {f_label('阅读 (pv):')}       {f_num(pv)}")
-        if with_show:
-            show = result.get("show")
-            if show is None:
-                echo(f"  {f_label('展现 (show):')}     {f_dim('(not author / unavailable)')}")
-            else:
-                echo(f"  {f_label('展现 (show):')}     {f_num(show)}")
-        if with_share:
-            sc = result.get("share_count")
-            if sc is None:
-                echo(f"  {f_label('分享 (share):')}    {f_dim('(not author / unavailable)')}")
-            else:
-                echo(f"  {f_label('分享 (share):')}    {f_num(sc)}")
+        for key, label in (("thanks_count", "感谢 (thanks)"), ("like_count", "喜欢 (like)")):
+            value = result[key]
+            echo(f"  {f_label(label)}  {f_num(value) if value is not None else f_dim('暂无数据')}")
+        if "details" in result:
+            for key, label in (("pv", "阅读 (pv)"), ("show", "曝光 (show)"), ("share_count", "分享 (share)")):
+                value = result[key]
+                echo(f"  {f_label(label)}  {f_num(value) if value is not None else f_dim('暂无数据')}")
+
+            details = result["details"]
+            echo(f"  创作者数据  {details['start']} ~ {details['end']} (北京时间)")
+            for key, label, spec in (
+                ("rec_click_rate", "推荐页点击率", ".2%"),
+                ("avg_read_duration", "平均阅读时长（秒）", ".2f"),
+                ("like", "区间喜欢 (like)", ",d"),
+                ("incr_upvote_num", "新增赞同", ",d"),
+                ("desc_upvote_num", "减少赞同", ",d"),
+                ("incr_like_num", "新增喜欢", ",d"),
+                ("desc_like_num", "减少喜欢", ",d"),
+            ):
+                value = details[key]
+                echo(f"  {f_label(label)}  {format(value, spec) if value is not None else f_dim('暂无数据')}")

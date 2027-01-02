@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zhihu_cli.content.assets import asset_from_item, load_assets, write_assets
-from zhihu_cli.content.handlers.stats import fetch_creator_content_metrics
+from zhihu_cli.content.handlers.stats import CHANGE_KEYS, READING_KEYS, fetch_creator_content_metrics
 from zhihu_cli.content.handlers.waterfall import stream_handler
 from zhihu_cli.content.utils.wait import wait
 from zhihu_cli.paths import zhihu_home
@@ -92,6 +92,7 @@ def _extract_daily_item(d: dict[str, Any] | None, content_type: str = "") -> dic
         "collect": d.get("collect", 0),
         "comment": d.get("comment", 0),
         "share": d.get("share", 0),
+        **{key: d.get(key) for key in (*READING_KEYS, *CHANGE_KEYS)},
         "new_follow_uv": d.get("new_follow_uv", 0),
         "follower_conversion_rate": d.get("follower_conversion_rate", 0),
         "pageshow_uv": d.get("pageshow_uv", 0),
@@ -209,6 +210,7 @@ def run_batch_daily_analysis(use_aggr: bool = False) -> None:
                             "collect": data.get("collect", 0),
                             "comment": data.get("comment", 0),
                             "share": data.get("share", 0),
+                            **{key: data.get(key) for key in (*READING_KEYS, *CHANGE_KEYS)},
                             "new_follow_uv": data.get("new_follow_uv", 0),
                             "follower_conversion_rate": data.get("follower_conversion_rate", 0),
                             "pageshow_uv": data.get("pageshow_uv", 0),
@@ -262,6 +264,7 @@ def run_batch_daily_analysis(use_aggr: bool = False) -> None:
                                 "collect": d.get("collect", 0),
                                 "comment": d.get("comment", 0),
                                 "share": d.get("share", 0),
+                                **{key: d.get(key) for key in (*READING_KEYS, *CHANGE_KEYS)},
                                 "new_follow_uv": d.get("new_follow_uv", 0),
                                 "follower_conversion_rate": d.get("follower_conversion_rate", 0),
                                 "pageshow_uv": d.get("pageshow_uv", 0),

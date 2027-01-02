@@ -1,8 +1,9 @@
-"""Summary interface: fetch engagement stats (voteup, favorite, comment, like,
+"""Summary interface: fetch engagement stats (voteup, favorite, comment, thanks, like,
 share) for any Zhihu article / answer / pin URL."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from zhihu_cli.content.handlers import get_type_and_id
@@ -30,10 +31,8 @@ def _extract_stats(item: dict[str, Any]) -> dict[str, Any]:
         "voteup_count": _get_field(item, "voteup_count", "voteupCount") or 0,
         "favlists_count": _get_field(item, "favlists_count", "favlistsCount") or 0,
         "comment_count": _get_field(item, "comment_count", "commentCount") or 0,
-        "thanks_count": _get_field(item, "thanks_count", "thanksCount")
-        or _get_field(item, "like_count", "likeCount")
-        or _get_field(item, "liked_count", "likedCount")
-        or 0,
+        "thanks_count": _get_field(item, "thanks_count", "thanksCount"),
+        "like_count": _get_field(item, "like_count", "likeCount", "liked_count", "likedCount"),
     }
 
 
@@ -120,21 +119,61 @@ def _fetch_creator_aggr(entity_key: str, item_id: str) -> dict[str, Any] | None:
     if data is None:
         return None
     return {
+        "like": data.get("like"),
         "share": int(data.get("share", 0)),
         "pv": int(data.get("pv", 0)),
         "show": int(data.get("show", 0)),
     }
 
 
+READING_KEYS = ("rec_click_rate", "avg_read_duration")
+CHANGE_KEYS = ("incr_upvote_num", "desc_upvote_num", "incr_like_num", "desc_like_num")
+
+
+def sum_changes(rows: list[dict], key: str) -> int | None:
+    """Exclude incomplete series from period totals, preserving genuine zeros."""
+    if not rows or any(row.get(key) is None for row in rows):
+        return None
+    return sum(int(row[key]) for row in rows)
+
+
+def _creator_details(item_id: str, creator_type: str, days: int) -> dict[str, Any]:
+    if days < 1:
+        raise ValueError("days must be positive")
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    start = (today - timedelta(days=days - 1)).isoformat()
+    end = today.isoformat()
+    totals = fetch_creator_content_metrics(item_id, creator_type, start=start, end=end, aggregated=True) or {}
+    daily = fetch_creator_content_metrics(item_id, creator_type, start=start, end=end) or []
+    if not isinstance(totals, dict) or not isinstance(daily, list):
+        raise ValueError("Unexpected creator metrics response")
+    return {
+        "start": start,
+        "end": end,
+        "like": totals.get("like"),
+        **{key: totals.get(key) for key in READING_KEYS},
+        **{key: sum_changes(daily, key) for key in CHANGE_KEYS},
+    }
+
+
 def get_item_stats(
-    url: str, with_share: bool = False, with_pv: bool = False, with_show: bool = False
+    url: str,
+    with_share: bool = False,
+    with_pv: bool = False,
+    with_show: bool = False,
+    *,
+    with_like: bool = False,
+    with_details: bool = False,
+    days: int = 7,
 ) -> dict[str, Any]:
     """Return engagement summary for a Zhihu article, answer, or pin URL.
 
     Returns a dict with keys: type, title, url, voteup_count, favlists_count,
-    comment_count, thanks_count. Creator-only flags (require author access):
+    comment_count, thanks_count, like_count. Creator-only flags (require author access):
+    with_like requests cumulative likes from creator analytics.
     with_share adds share_count, with_pv adds pv (page views),
-    with_show adds show (impressions).
+    with_show adds show (impressions). with_details includes all four plus reading metrics and
+    changes for the selected period, including today in Beijing.
 
     Raises ValueError if the URL type is not supported or data is unavailable.
     """
@@ -154,9 +193,14 @@ def get_item_stats(
     else:
         raise ValueError(f"Stats not supported for content type: {item_type}")
 
-    if with_share or with_pv or with_show:
-        token = item_id.split("/")[-1] if item_type == "answers" else item_id
+    token = item_id.split("/")[-1]
+    if with_details:
+        with_share = with_pv = with_show = with_like = True
+        result["details"] = _creator_details(token, _ENTITY_TO_CREATOR_TYPE[item_type], days)
+    if with_share or with_pv or with_show or with_like:
         aggr = _fetch_creator_aggr(item_type, token)
+        if aggr and aggr.get("like") is not None:
+            result["like_count"] = int(aggr["like"])
         if with_share:
             result["share_count"] = aggr["share"] if aggr else None
         if with_pv:
